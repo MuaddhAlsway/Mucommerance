@@ -26,7 +26,15 @@ routes = [
 ]
 vars = {
   ENVIRONMENT = "production",
-  LOG_LEVEL = "info"
+  LOG_LEVEL = "info",
+  DATABASE_URL = "libsql://mucommeanrce-muaddhalsway.aws-ap-south-1.turso.io",
+  TURSO_AUTH_TOKEN = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3ODM4NTA5MTQsImlkIjoiMDE5ZjUxZDUtNDAwMS03ODQzLTk1NjgtMjg0MDlhMTc3OGZhIiwia2lkIjoiUmpJc3RyYjBYejJqdW1pSXFNMk8xY0dDVHpUYnliMjAwT1VMR25ZalJnMCIsInJpZCI6IjE3ZDY3Njk1LWM1MTQtNGQ2ZC1hMjE0LTliNmVhYTdjMTliMCJ9.w9GgsJr2xQZ68SofSaBEO40YNMw8E8BQh44iJYLyG4fGGlvJPTuOutxmGhkcA4YT7k6CFdG5QF7wyO9htWd7Bg",
+  SHIPPO_API_KEY = "shippo_test_placeholder",
+  STRIPE_SECRET_KEY = "sk_test_placeholder",
+  ADMIN_EMAIL = "admin@mu-commerce.com",
+  ADMIN_PASSWORD = "admin123",
+  JWT_SECRET = "mu-commerce-jwt-secret-key-32-chars-minimum-required-prod-2026",
+  CORS_ORIGIN = "https://mu-commerce.vercel.app"
 }
 
 # KV Namespaces (optional, for caching)

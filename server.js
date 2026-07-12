@@ -25,10 +25,54 @@ const dbPath = path.join(dataDir, 'store.sqlite');
 
 fs.mkdirSync(dataDir, { recursive: true });
 
-const db = await open({
-  filename: dbPath,
-  driver: sqlite3.Database,
-});
+// Database connection - supports both local SQLite and Turso
+let db;
+const isDevelopment = process.env.ENVIRONMENT !== 'production';
+
+if (isDevelopment || !process.env.DATABASE_URL) {
+  // Local SQLite for development
+  db = await open({
+    filename: dbPath,
+    driver: sqlite3.Database,
+  });
+  console.log('✅ Connected to local SQLite database');
+} else {
+  // Turso for production
+  try {
+    const { createClient } = await import('@libsql/client');
+    const libsqlDb = createClient({
+      url: process.env.DATABASE_URL,
+      authToken: process.env.TURSO_AUTH_TOKEN,
+    });
+    
+    // Wrap Turso client to match sqlite interface
+    db = {
+      run: async (sql, params) => {
+        return await libsqlDb.execute({ sql, args: params });
+      },
+      get: async (sql, params) => {
+        const result = await libsqlDb.execute({ sql, args: params });
+        return result.rows[0];
+      },
+      all: async (sql, params) => {
+        const result = await libsqlDb.execute({ sql, args: params });
+        return result.rows;
+      },
+      exec: async (sql) => {
+        return await libsqlDb.execute(sql);
+      },
+    };
+    console.log('✅ Connected to Turso database');
+  } catch (err) {
+    console.error('Failed to connect to Turso:', err.message);
+    // Fallback to local SQLite
+    db = await open({
+      filename: dbPath,
+      driver: sqlite3.Database,
+    });
+    console.log('⚠️  Falling back to local SQLite');
+  }
+}
 
 console.log('Loading Stripe with key length:', process.env.STRIPE_SECRET_KEY ? process.env.STRIPE_SECRET_KEY.length : 0);
 const stripe = new Stripe(process.env.STRIPE_SECRET_KEY || '', {
