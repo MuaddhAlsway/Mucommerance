@@ -10,6 +10,8 @@ import {
   ArrowRight, Star, Plus, Trash2, Edit2, Download
 } from 'lucide-react';
 
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4001';
+
 interface UserDashboardProps {
   user: any;
   onLogout: () => void;
@@ -29,14 +31,14 @@ export default function UserDashboard({ user, onLogout }: UserDashboardProps) {
 
   const fetchUserData = async () => {
     try {
-      const token = localStorage.getItem('auth_token');
+      const token = localStorage.getItem('mui-commerce-auth-token');
       const headers = { 'Authorization': `Bearer ${token}` };
 
       const [ordersRes, addressesRes, wishlistRes, statsRes] = await Promise.all([
-        fetch('http://localhost:4001/api/user/orders', { headers }),
-        fetch('http://localhost:4001/api/addresses', { headers }),
-        fetch('http://localhost:4001/api/user/wishlist-items', { headers }),
-        fetch('http://localhost:4001/api/user/stats', { headers })
+        fetch(`${API_BASE}/api/user/orders`, { headers }),
+        fetch(`${API_BASE}/api/addresses`, { headers }),
+        fetch(`${API_BASE}/api/user/wishlist-items`, { headers }),
+        fetch(`${API_BASE}/api/user/stats`, { headers })
       ]);
 
       const [ordersData, addressesData, wishlistData, statsData] = await Promise.all([

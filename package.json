@@ -1,18 +1,19 @@
 {
-  "name": "@figma/my-make-file",
+  "name": "mu-commerce",
   "private": true,
   "version": "0.0.1",
   "type": "module",
   "scripts": {
     "build": "vite build",
     "dev": "vite",
-    "server": "node server.js",
-    "dev:full": "concurrently \"npm run server\" \"npm run dev\""
+    "dev:full": "concurrently \"npx wrangler dev\" \"npm run dev\"",
+    "deploy": "npm run build && npx wrangler deploy",
+    "db:init": "npx wrangler d1 execute mu-commerce-db --file=schema.sql",
+    "db:seed": "npx wrangler d1 execute mu-commerce-db --file=seed.sql --remote"
   },
   "dependencies": {
     "@emotion/react": "11.14.0",
     "@emotion/styled": "11.14.1",
-    "@libsql/client": "^0.5.0",
     "@mui/icons-material": "7.3.5",
     "@mui/material": "7.3.5",
     "@popperjs/core": "2.11.8",
@@ -66,22 +67,17 @@
     "tailwind-merge": "3.2.0",
     "tw-animate-css": "1.3.8",
     "vaul": "1.1.2",
-    "cors": "^2.8.5",
-    "express": "^4.18.4",
-    "sqlite": "^4.1.1",
-    "sqlite3": "^5.1.6"
+    "stripe": "12.12.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "4.1.12",
     "@vitejs/plugin-react": "4.7.0",
     "concurrently": "^9.2.2",
     "dotenv": "16.3.1",
-    "easypost": "^8.2.0",
     "shippo": "^1.6.0",
-    "nodemailer": "6.9.5",
-    "stripe": "12.12.0",
     "tailwindcss": "4.1.12",
-    "vite": "6.3.5"
+    "vite": "6.3.5",
+    "wrangler": "^4.0.0"
   },
   "peerDependencies": {
     "react": "18.3.1",

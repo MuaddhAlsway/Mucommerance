@@ -88,9 +88,19 @@ export async function getRecentOrders(db, limit = 10) {
       limit
     );
 
-    return orders.map(order => ({
-      ...order,
-      items: JSON.parse(order.items),
+    return Promise.all(orders.map(async (order) => {
+      const shipment = await db.get(
+        'SELECT * FROM shipments WHERE orderId = ? ORDER BY createdAt DESC LIMIT 1',
+        order.id
+      );
+      const user = await db.get('SELECT email, name FROM users WHERE id = ?', order.userId);
+      return {
+        ...order,
+        items: JSON.parse(order.items),
+        userEmail: user?.email || 'Guest',
+        userName: user?.name || 'Guest',
+        shipment: shipment || null,
+      };
     }));
   } catch (error) {
     console.error('Error getting recent orders:', error);
@@ -382,33 +392,23 @@ export async function getDealsPerformance(db) {
  */
 export async function getShippingMetrics(db) {
   try {
-    // Total shipments
-    const totalShipments = await db.get(
-      'SELECT COUNT(*) as count FROM shipments'
-    );
-
-    // Shipments by status
-    const byStatus = await db.all(`
-      SELECT status, COUNT(*) as count
-      FROM shipments
-      GROUP BY status
+    const totalShipments = await db.get('SELECT COUNT(*) as count FROM shipments');
+    const byStatus = await db.all('SELECT status, COUNT(*) as count FROM shipments GROUP BY status');
+    const avgShipping = await db.get('SELECT AVG(shipping) as average FROM orders WHERE shipping > 0');
+    const topCarriers = await db.all('SELECT carrier, COUNT(*) as count FROM shipments GROUP BY carrier ORDER BY count DESC');
+    const pendingShipments = await db.get("SELECT COUNT(*) as count FROM shipments WHERE status = 'pending'");
+    const inTransit = await db.get("SELECT COUNT(*) as count FROM shipments WHERE status = 'in_transit'");
+    const delivered = await db.get("SELECT COUNT(*) as count FROM shipments WHERE status = 'delivered'");
+    const withTracking = await db.get('SELECT COUNT(*) as count FROM shipments WHERE trackingNumber IS NOT NULL');
+    const avgDeliveryDays = await db.get(`
+      SELECT AVG(julianday(actualDelivery) - julianday(createdAt)) as avg_days
+      FROM shipments WHERE actualDelivery IS NOT NULL
     `);
-
-    // Average shipping cost
-    const avgShipping = await db.get(`
-      SELECT AVG(shipping) as average
-      FROM orders
-      WHERE shipping > 0
-    `);
-
-    // Most used carriers
-    const topCarriers = await db.all(`
+    const onTimeRate = await db.get(`
       SELECT 
-        carrier,
-        COUNT(*) as count
+        COUNT(CASE WHEN actualDelivery <= estimatedDelivery THEN 1 END) * 100.0 / 
+        NULLIF(COUNT(CASE WHEN actualDelivery IS NOT NULL AND estimatedDelivery IS NOT NULL THEN 1 END), 0) as rate
       FROM shipments
-      GROUP BY carrier
-      ORDER BY count DESC
     `);
 
     return {
@@ -416,6 +416,12 @@ export async function getShippingMetrics(db) {
       byStatus: byStatus,
       avgShippingCost: parseFloat((avgShipping?.average || 0).toFixed(2)),
       topCarriers: topCarriers,
+      pendingShipments: pendingShipments?.count || 0,
+      inTransit: inTransit?.count || 0,
+      delivered: delivered?.count || 0,
+      withTracking: withTracking?.count || 0,
+      avgDeliveryDays: parseFloat((avgDeliveryDays?.avg_days || 0).toFixed(1)),
+      onTimeRate: parseFloat((onTimeRate?.rate || 0).toFixed(1)),
     };
   } catch (error) {
     console.error('Error getting shipping metrics:', error);

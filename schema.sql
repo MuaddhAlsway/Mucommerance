@@ -163,6 +163,38 @@ CREATE TABLE IF NOT EXISTS audit_logs (
   createdAt TEXT NOT NULL
 );
 
+-- Coupons Table
+CREATE TABLE IF NOT EXISTS coupons (
+  id INTEGER PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  type TEXT NOT NULL DEFAULT 'percentage',
+  value REAL NOT NULL,
+  minOrder REAL DEFAULT 0,
+  maxUses INTEGER DEFAULT 0,
+  usedCount INTEGER DEFAULT 0,
+  expiresAt TEXT,
+  active INTEGER NOT NULL DEFAULT 1,
+  createdAt TEXT NOT NULL
+);
+
+-- Notifications Table
+CREATE TABLE IF NOT EXISTS notifications (
+  id INTEGER PRIMARY KEY,
+  type TEXT NOT NULL,
+  title TEXT NOT NULL,
+  message TEXT NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0,
+  link TEXT,
+  createdAt TEXT NOT NULL
+);
+
+-- Store Settings Table
+CREATE TABLE IF NOT EXISTS store_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updatedAt TEXT NOT NULL
+);
+
 -- Create indexes for performance
 CREATE INDEX IF NOT EXISTS idx_products_category ON products(category);
 CREATE INDEX IF NOT EXISTS idx_products_gender ON products(gender);
@@ -172,3 +204,8 @@ CREATE INDEX IF NOT EXISTS idx_shipments_orderId ON shipments(orderId);
 CREATE INDEX IF NOT EXISTS idx_tracking_shipmentId ON tracking_events(shipmentId);
 CREATE INDEX IF NOT EXISTS idx_addresses_userId ON addresses(userId);
 CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
+CREATE INDEX IF NOT EXISTS idx_returns_orderId ON returns(orderId);
+CREATE INDEX IF NOT EXISTS idx_refunds_orderId ON refunds(orderId);
+CREATE INDEX IF NOT EXISTS idx_audit_logs_createdAt ON audit_logs(createdAt);
+CREATE INDEX IF NOT EXISTS idx_coupons_code ON coupons(code);
+CREATE INDEX IF NOT EXISTS idx_notifications_read ON notifications(read);

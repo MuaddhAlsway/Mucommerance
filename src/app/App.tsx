@@ -1,6 +1,9 @@
 import { useState, useEffect, type FormEvent } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import ProductDetails from "@/components/ui/productPageDetails";
+import AdminDashboard from "@/components/AdminDashboard";
+
+const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:4001';
 
 import {
   ShoppingBag, Heart, Search, Menu, X, Star,
@@ -22,6 +25,7 @@ interface Product {
   price: number;
   originalPrice?: number;
   image: string;
+  images: string[];
   category: string;
   gender: "Women" | "Men" | "Unisex";
   isNew?: boolean;
@@ -393,8 +397,23 @@ function ProductCard({
 
 // ─── CartDrawer ───────────────────────────────────────────────────────────────
 
+const SHIPPING_METHODS = [
+  { id: 'standard', label: 'Standard', days: '3-5 business days', price: 5.99, freeOver: 100 },
+  { id: 'priority', label: 'Priority', days: '2-3 business days', price: 8.99, freeOver: 0 },
+  { id: 'express', label: 'Express', days: '1-2 business days', price: 12.99, freeOver: 0 },
+  { id: 'overnight', label: 'Overnight', days: 'Next business day', price: 24.99, freeOver: 0 },
+];
+
+function getShippingCost(methodId: string, subtotal: number): number {
+  const method = SHIPPING_METHODS.find(m => m.id === methodId);
+  if (!method) return 0;
+  if (method.freeOver > 0 && subtotal >= method.freeOver) return 0;
+  return method.price;
+}
+
 function CartDrawer({
   open, onClose, cart, updateQty, removeItem, setPage, onCheckout, checkoutLoading, checkoutMessage,
+  selectedShippingMethod, setSelectedShippingMethod, selectedRateObject, setSelectedRateObject, shippingAddress, setShippingAddress,
 }: {
   open: boolean;
   onClose: () => void;
@@ -405,10 +424,106 @@ function CartDrawer({
   onCheckout: () => void;
   checkoutLoading: boolean;
   checkoutMessage: string | null;
+  selectedShippingMethod: string;
+  setSelectedShippingMethod: (v: string) => void;
+  selectedRateObject: any;
+  setSelectedRateObject: (v: any) => void;
+  shippingAddress: { name: string; line1: string; city: string; state: string; postalCode: string; country: string };
+  setShippingAddress: (v: { name: string; line1: string; city: string; state: string; postalCode: string; country: string }) => void;
 }) {
+  const [showAddressForm, setShowAddressForm] = useState(false);
+  const [realRates, setRealRates] = useState<any[]>([]);
+  const [loadingRates, setLoadingRates] = useState(false);
   const subtotal = cart.reduce((acc, i) => acc + i.product.price * i.quantity, 0);
-  const shipping = subtotal >= 150 ? 0 : 15;
+
+  const computeAddressErrors = (): Record<string, string> => {
+    const errors: Record<string, string> = {};
+    const name = shippingAddress.name.trim();
+    const line1 = shippingAddress.line1.trim();
+    const city = shippingAddress.city.trim();
+    const state = shippingAddress.state.trim();
+    const postalCode = shippingAddress.postalCode.trim();
+    const country = shippingAddress.country.trim();
+
+    if (!name || name.length < 2) errors.name = 'Enter your full name';
+    if (name && /^[a-z]{1,3}$/.test(name) && !/^[A-Z]/.test(name)) errors.name = 'Enter a real name';
+
+    if (!line1 || line1.length < 5) errors.line1 = 'Enter a valid street address (min 5 characters)';
+    if (line1 && /^([a-z])\1{2,}$/.test(line1.toLowerCase())) errors.line1 = 'Enter a real street address';
+
+    if (!city || city.length < 2) errors.city = 'Enter a valid city';
+    if (city && /^[a-z]{1,3}$/.test(city) && !/[A-Z]/.test(city)) errors.city = 'Enter a real city name';
+
+    if (country === 'US') {
+      if (!state || state.length < 2) errors.state = 'Enter a valid state';
+      if (!postalCode || !/^\d{5}(-\d{4})?$/.test(postalCode)) errors.postalCode = 'Enter a valid US ZIP code (e.g. 10001)';
+    } else {
+      if (!postalCode || postalCode.length < 3) errors.postalCode = 'Enter a valid postal code';
+    }
+
+    return errors;
+  };
+
+  const computedErrors = computeAddressErrors();
+  const hasAddress = Object.keys(computedErrors).length === 0;
+  const hasAddressRaw = shippingAddress.line1.trim().length >= 5 && shippingAddress.city.trim().length >= 2 && shippingAddress.country.trim();
+
+  useEffect(() => {
+    if (!open || cart.length === 0) return;
+    const fetchRates = async () => {
+      setLoadingRates(true);
+      try {
+        const res = await fetch(`${API_BASE}/api/shipping/rates`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            cartItems: cart,
+            toZip: shippingAddress.postalCode || '10001',
+            toCity: shippingAddress.city || 'New York',
+            toState: shippingAddress.state || 'NY',
+            toCountry: shippingAddress.country || 'US',
+            street1: shippingAddress.line1 || '456 Customer Ave',
+            weight: 32,
+          }),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const rates = data.rates || data || [];
+          setRealRates(Array.isArray(rates) ? rates : []);
+          if (rates.length > 0 && !selectedShippingMethod) {
+            setSelectedShippingMethod(rates[0].id || rates[0].serviceLevel);
+          }
+        }
+      } catch (e) { console.error('Failed to fetch rates:', e); }
+      setLoadingRates(false);
+    };
+    fetchRates();
+  }, [open, shippingAddress.postalCode, shippingAddress.country, shippingAddress.city, shippingAddress.state]);
+
+  const activeRates = realRates.length > 0 ? realRates : SHIPPING_METHODS.map(m => ({
+    ...m,
+    amount: m.price,
+    provider: m.id.split('_')[0].toUpperCase(),
+    service: m.label,
+    estimatedDays: m.days,
+  }));
+
+  const shipping = selectedRateObject?.amount ?? getShippingCost(selectedShippingMethod, subtotal);
   const total = subtotal + shipping;
+
+  const handleRateSelect = (rate: any) => {
+    const rateId = rate.id || rate.serviceLevel || rate.id;
+    setSelectedShippingMethod(rateId);
+    setSelectedRateObject(rate);
+  };
+
+  const handleCheckoutWithValidation = () => {
+    if (Object.keys(computedErrors).length > 0) {
+      setShowAddressForm(true);
+      return;
+    }
+    onCheckout();
+  };
 
   return (
     <AnimatePresence>
@@ -461,42 +576,181 @@ function CartDrawer({
                   </button>
                 </div>
               ) : (
-                cart.map((item) => (
-                  <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-4">
-                    <div className="w-20 h-24 bg-[#F0EDE8] flex-shrink-0 overflow-hidden cursor-pointer">
-                      <img src={item.product.image} alt={item.product.name} className="w-full h-full object-cover" />
+                <>
+                  {cart.map((item) => (
+                    <div key={`${item.product.id}-${item.size}-${item.color}`} className="flex gap-4">
+                      <div className="w-20 h-24 bg-[#F0EDE8] flex-shrink-0 overflow-hidden cursor-pointer">
+                        <img src={item.product.image} alt={item.product.name} className="w-full h-full object-cover" />
+                      </div>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex justify-between items-start gap-2">
+                          <div className="min-w-0">
+                            <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{item.product.category}</p>
+                            <p className="font-medium text-sm leading-snug mt-0.5">{item.product.name}</p>
+                            <p className="text-xs text-muted-foreground mt-1">
+                              Size: {item.size} · <span
+                                className="inline-block w-2.5 h-2.5 rounded-full border border-[#ddd] align-middle ml-0.5"
+                                style={{ backgroundColor: item.color }}
+                              />
+                            </p>
+                          </div>
+                          <button onClick={() => removeItem(item.product.id, item.size, item.color)} className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
+                            <Trash2 style={{ width: 13, height: 13 }} />
+                          </button>
+                        </div>
+                        <div className="flex items-center justify-between mt-3">
+                          <div className="flex items-center border border-[#E0E0E0]">
+                            <button className="w-7 h-7 flex items-center justify-center hover:bg-[#F5F3F0] transition-colors" onClick={() => updateQty(item.product.id, item.size, item.color, -1)}>
+                              <Minus style={{ width: 11, height: 11 }} />
+                            </button>
+                            <span className="w-7 text-center text-sm font-medium">{item.quantity}</span>
+                            <button className="w-7 h-7 flex items-center justify-center hover:bg-[#F5F3F0] transition-colors" onClick={() => updateQty(item.product.id, item.size, item.color, 1)}>
+                              <Plus style={{ width: 11, height: 11 }} />
+                            </button>
+                          </div>
+                          <span className="font-semibold text-sm">${(item.product.price * item.quantity).toLocaleString()}</span>
+                        </div>
+                      </div>
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <div className="flex justify-between items-start gap-2">
-                        <div className="min-w-0">
-                          <p className="text-[10px] text-muted-foreground uppercase tracking-wider">{item.product.category}</p>
-                          <p className="font-medium text-sm leading-snug mt-0.5">{item.product.name}</p>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            Size: {item.size} · <span
-                              className="inline-block w-2.5 h-2.5 rounded-full border border-[#ddd] align-middle ml-0.5"
-                              style={{ backgroundColor: item.color }}
+                  ))}
+
+                  <div className="border-t border-[#E8E8E8] pt-5 space-y-3">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Shipping Method</p>
+                    {loadingRates ? (
+                      <p className="text-xs text-muted-foreground py-2">Fetching real shipping rates...</p>
+                    ) : (
+                    <div className="space-y-2">
+                      {activeRates.map((rate: any) => {
+                        const rateId = rate.id || rate.serviceLevel || rate.id;
+                        const isSelected = selectedShippingMethod === rateId;
+                        const ratePrice = rate.amount ?? rate.price ?? 0;
+                        const rateLabel = rate.provider ? `${rate.provider} — ${rate.service}` : (rate.label || rate.service || 'Shipping');
+                        const rateDays = rate.estimatedDays ? `${rate.estimatedDays} days` : (rate.days || rate.durationTerms || '');
+                        const rateDelivery = rate.estimatedDelivery ? `Est. ${new Date(rate.estimatedDelivery).toLocaleDateString()}` : '';
+                        return (
+                          <label
+                            key={rateId}
+                            className={`flex items-center gap-3 p-3 border rounded-md cursor-pointer transition-colors ${isSelected ? 'border-[#111] bg-[#FAFAF8]' : 'border-[#E0E0E0] hover:border-[#999]'}`}
+                          >
+                            <input
+                              type="radio"
+                              name="shipping"
+                              value={rateId}
+                              checked={isSelected}
+                              onChange={() => handleRateSelect(rate)}
+                              className="accent-[#111] w-4 h-4"
                             />
-                          </p>
-                        </div>
-                        <button onClick={() => removeItem(item.product.id, item.size, item.color)} className="text-muted-foreground hover:text-foreground transition-colors flex-shrink-0">
-                          <Trash2 style={{ width: 13, height: 13 }} />
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between mt-3">
-                        <div className="flex items-center border border-[#E0E0E0]">
-                          <button className="w-7 h-7 flex items-center justify-center hover:bg-[#F5F3F0] transition-colors" onClick={() => updateQty(item.product.id, item.size, item.color, -1)}>
-                            <Minus style={{ width: 11, height: 11 }} />
-                          </button>
-                          <span className="w-7 text-center text-sm font-medium">{item.quantity}</span>
-                          <button className="w-7 h-7 flex items-center justify-center hover:bg-[#F5F3F0] transition-colors" onClick={() => updateQty(item.product.id, item.size, item.color, 1)}>
-                            <Plus style={{ width: 11, height: 11 }} />
-                          </button>
-                        </div>
-                        <span className="font-semibold text-sm">${(item.product.price * item.quantity).toLocaleString()}</span>
-                      </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between">
+                                <span className="text-sm font-medium">{rateLabel}</span>
+                                <span className="text-sm font-semibold">
+                                  {ratePrice === 0 ? <span className="text-green-600">Free</span> : `$${Number(ratePrice).toFixed(2)}`}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-muted-foreground mt-0.5">{rateDays}{rateDelivery ? ` · ${rateDelivery}` : ''}</p>
+                            </div>
+                          </label>
+                        );
+                      })}
                     </div>
+                    )}
                   </div>
-                ))
+
+                  <div className="border-t border-[#E8E8E8] pt-5 space-y-3">
+                    <button
+                      className="flex items-center justify-between w-full text-xs font-semibold uppercase tracking-wider text-muted-foreground"
+                      onClick={() => setShowAddressForm(!showAddressForm)}
+                    >
+                      <span>Shipping Address {hasAddress && <Check style={{ width: 12, height: 12, display: 'inline', color: '#16a34a' }} />}</span>
+                      <ChevronDown style={{ width: 14, height: 14, transform: showAddressForm ? 'rotate(180deg)' : 'rotate(0deg)', transition: 'transform 0.2s' }} />
+                    </button>
+                    {!showAddressForm && hasAddress && (
+                      <p className="text-[11px] text-muted-foreground">{shippingAddress.line1}, {shippingAddress.city}, {shippingAddress.state} {shippingAddress.postalCode}</p>
+                    )}
+                    {!hasAddress && !showAddressForm && (
+                      <p className="text-[11px] text-amber-600">Required for checkout</p>
+                    )}
+                    {showAddressForm && (
+                      <div className="space-y-3">
+                        <div>
+                          <input
+                            type="text"
+                            placeholder="Full Name"
+                            value={shippingAddress.name}
+                            onChange={e => setShippingAddress({ ...shippingAddress, name: e.target.value })}
+                            className={`w-full border px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] ${computedErrors.name ? 'border-red-400 bg-red-50' : 'border-[#E0E0E0]'}`}
+                          />
+                          {computedErrors.name && <p className="text-[10px] text-red-500 mt-1">{computedErrors.name}</p>}
+                        </div>
+                        <div>
+                          <input
+                            type="text"
+                            placeholder="Street Address"
+                            value={shippingAddress.line1}
+                            onChange={e => setShippingAddress({ ...shippingAddress, line1: e.target.value })}
+                            className={`w-full border px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] ${computedErrors.line1 ? 'border-red-400 bg-red-50' : 'border-[#E0E0E0]'}`}
+                          />
+                          {computedErrors.line1 && <p className="text-[10px] text-red-500 mt-1">{computedErrors.line1}</p>}
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <input
+                              type="text"
+                              placeholder="City"
+                              value={shippingAddress.city}
+                              onChange={e => setShippingAddress({ ...shippingAddress, city: e.target.value })}
+                              className={`border px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] ${computedErrors.city ? 'border-red-400 bg-red-50' : 'border-[#E0E0E0]'}`}
+                            />
+                            {computedErrors.city && <p className="text-[10px] text-red-500 mt-1">{computedErrors.city}</p>}
+                          </div>
+                          <div>
+                            <input
+                              type="text"
+                              placeholder="State / Province"
+                              value={shippingAddress.state}
+                              onChange={e => setShippingAddress({ ...shippingAddress, state: e.target.value })}
+                              className={`border px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] ${computedErrors.state ? 'border-red-400 bg-red-50' : 'border-[#E0E0E0]'}`}
+                            />
+                            {computedErrors.state && <p className="text-[10px] text-red-500 mt-1">{computedErrors.state}</p>}
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 gap-3">
+                          <div>
+                            <input
+                              type="text"
+                              placeholder="Postal Code"
+                              value={shippingAddress.postalCode}
+                              onChange={e => setShippingAddress({ ...shippingAddress, postalCode: e.target.value })}
+                              className={`border px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] ${computedErrors.postalCode ? 'border-red-400 bg-red-50' : 'border-[#E0E0E0]'}`}
+                            />
+                            {computedErrors.postalCode && <p className="text-[10px] text-red-500 mt-1">{computedErrors.postalCode}</p>}
+                          </div>
+                          <select
+                            value={shippingAddress.country}
+                            onChange={e => setShippingAddress({ ...shippingAddress, country: e.target.value })}
+                            className="border border-[#E0E0E0] px-3 py-2.5 text-sm rounded-md focus:outline-none focus:border-[#111] bg-white"
+                          >
+                            <option value="US">United States</option>
+                            <option value="CA">Canada</option>
+                            <option value="GB">United Kingdom</option>
+                            <option value="AE">UAE</option>
+                            <option value="SA">Saudi Arabia</option>
+                            <option value="JO">Jordan</option>
+                            <option value="EG">Egypt</option>
+                            <option value="KW">Kuwait</option>
+                            <option value="BH">Bahrain</option>
+                            <option value="QA">Qatar</option>
+                            <option value="OM">Oman</option>
+                            <option value="FR">France</option>
+                            <option value="DE">Germany</option>
+                            <option value="IN">India</option>
+                            <option value="AU">Australia</option>
+                          </select>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </>
               )}
             </div>
 
@@ -508,21 +762,21 @@ function CartDrawer({
                     <span>${subtotal.toLocaleString()}</span>
                   </div>
                   <div className="flex justify-between text-muted-foreground">
-                    <span>Shipping</span>
-                    <span>{shipping === 0 ? <span className="text-green-600 font-semibold">Free</span> : `$${shipping}`}</span>
+                    <span>Shipping ({selectedRateObject?.provider ? `${selectedRateObject.provider} ${selectedRateObject.service}` : SHIPPING_METHODS.find(m => m.id === selectedShippingMethod)?.label || 'Standard'})</span>
+                    <span>{shipping === 0 ? <span className="text-green-600 font-semibold">Free</span> : `$${shipping.toFixed(2)}`}</span>
                   </div>
                   <div className="flex justify-between font-semibold text-base border-t border-[#E8E8E8] pt-2">
                     <span>Total</span>
                     <span>${total.toLocaleString()}</span>
                   </div>
                 </div>
-                <button
-                  className="w-full bg-[#111] text-white py-4 text-[11px] font-bold tracking-[0.2em] uppercase hover:bg-[#2a2a2a] transition-colors"
-                  onClick={onCheckout}
-                  disabled={checkoutLoading}
-                >
-                  {checkoutLoading ? 'Preparing checkout...' : 'Proceed to Stripe Checkout'}
-                </button>
+                  <button
+                    className="w-full bg-[#111] text-white py-4 text-[11px] font-bold tracking-[0.2em] uppercase hover:bg-[#2a2a2a] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                    onClick={handleCheckoutWithValidation}
+                    disabled={checkoutLoading || !hasAddressRaw}
+                  >
+                    {checkoutLoading ? 'Preparing checkout...' : !hasAddressRaw ? 'Add shipping address to continue' : 'Proceed to Stripe Checkout'}
+                  </button>
                 <p className="text-[10px] text-muted-foreground text-center mt-2">
                   Secure payment is processed by Stripe on the next page.
                 </p>
@@ -739,13 +993,14 @@ function Navbar({
 // ─── HomePage ─────────────────────────────────────────────────────────────────
 
 function HomePage({
-  setPage, onAddToCart, onToggleWishlist, wishlist, onView,
+  setPage, onAddToCart, onToggleWishlist, wishlist, onView, reviews,
 }: {
   setPage: (p: Page) => void;
   onAddToCart: AddToCartFn;
   onToggleWishlist: (id: number) => void;
   wishlist: number[];
   onView: (p: Product) => void;
+  reviews?: any[];
 }) {
   const [email, setEmail] = useState("");
   const [subscribed, setSubscribed] = useState(false);
@@ -1010,15 +1265,24 @@ function HomePage({
       </section>
 
       {/* ── Reviews ── */}
-      <section className="bg-[#F5F3F0] py-20 lg:py-28">
+      <section className="bg-[#F5F3F0] py-20 lg:py-28 overflow-hidden">
         <div className="max-w-[1440px] mx-auto px-6 lg:px-12">
           <div className="text-center mb-14">
             <p className="text-[9px] font-bold tracking-[0.35em] uppercase text-muted-foreground mb-3" style={sans}>Testimonials</p>
             <h2 className="text-3xl lg:text-4xl font-normal" style={serif}>What Our Customers Say</h2>
           </div>
-          <div className="grid lg:grid-cols-3 gap-5">
-            {REVIEWS.map((review) => (
-              <div key={review.id} className="bg-white p-8">
+        </div>
+        <style>{`
+          @keyframes marquee-scroll {
+            0% { transform: translateX(0); }
+            100% { transform: translateX(-50%); }
+          }
+          .reviews-track:hover { animation-play-state: paused; }
+        `}</style>
+        <div className="relative">
+          <div className="flex gap-5 reviews-track" style={{ width: 'max-content', animation: 'marquee-scroll 30s linear infinite' }}>
+            {[...(reviews || REVIEWS), ...(reviews || REVIEWS)].map((review, i) => (
+              <div key={`${review.id}-${i}`} className="bg-white p-8 w-[380px] flex-shrink-0">
                 <div className="flex items-center gap-3 mb-5">
                   <div className="w-10 h-10 bg-[#111] text-white flex items-center justify-center text-xs font-bold rounded-full flex-shrink-0" style={sans}>
                     {review.avatar}
@@ -1048,10 +1312,23 @@ function HomePage({
               </div>
             ))}
           </div>
+          <div className="absolute inset-y-0 left-0 w-24 bg-gradient-to-r from-[#F5F3F0] to-transparent pointer-events-none" />
+          <div className="absolute inset-y-0 right-0 w-24 bg-gradient-to-l from-[#F5F3F0] to-transparent pointer-events-none" />
+        </div>
+        <div className="max-w-[1440px] mx-auto px-6 lg:px-12">
           <div className="mt-12 text-center" style={sans}>
-            <div className="text-5xl font-normal mb-2" style={serif}>4.9</div>
-            <StarRating rating={4.9} size="md" />
-            <p className="text-xs text-muted-foreground mt-2">Based on 2,847 verified reviews</p>
+            {(() => {
+              const reviewList = reviews || REVIEWS;
+              const avgR = reviewList.length > 0 ? reviewList.reduce((s, r) => s + r.rating, 0) / reviewList.length : 0;
+              const verifiedCount = reviewList.filter(r => r.verified).length;
+              return (
+                <>
+                  <div className="text-5xl font-normal mb-2" style={serif}>{avgR > 0 ? avgR.toFixed(1) : '—'}</div>
+                  <StarRating rating={avgR} size="md" />
+                  <p className="text-xs text-muted-foreground mt-2">Based on {verifiedCount} verified review{verifiedCount !== 1 ? 's' : ''}</p>
+                </>
+              );
+            })()}
           </div>
         </div>
       </section>
@@ -1220,11 +1497,53 @@ function ProductPage({
   const [activeTab, setActiveTab] = useState<string>("description");
   const [sizeGuideOpen, setSizeGuideOpen] = useState(false);
   const [mainImage, setMainImage] = useState(product.image);
+  const [productReviews, setProductReviews] = useState<any[]>([]);
+  const [reviewName, setReviewName] = useState('');
+  const [reviewRating, setReviewRating] = useState(5);
+  const [reviewText, setReviewText] = useState('');
+  const [reviewSubmitting, setReviewSubmitting] = useState(false);
+  const [reviewMessage, setReviewMessage] = useState('');
   const discount = product.originalPrice
     ? Math.round(((product.originalPrice - product.price) / product.originalPrice) * 100)
     : null;
 
-  const thumbImages = [product.image, ...PRODUCTS.filter((p) => p.id !== product.id).slice(0, 3).map((p) => p.image)];
+  const thumbImages = product.images && product.images.length ? product.images : [product.image, product.image, product.image, product.image];
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/products/${product.id}/reviews`)
+      .then(r => r.json())
+      .then(data => setProductReviews(Array.isArray(data) ? data : []))
+      .catch(() => {});
+  }, [product.id]);
+
+  const submitReview = async () => {
+    if (!reviewName.trim() || !reviewText.trim()) return;
+    setReviewSubmitting(true);
+    setReviewMessage('');
+    try {
+      const token = localStorage.getItem('mui-commerce-auth-token');
+      const headers: any = { 'Content-Type': 'application/json' };
+      if (token) headers['Authorization'] = `Bearer ${token}`;
+      const r = await fetch(`${API_BASE}/api/products/${product.id}/reviews`, {
+        method: 'POST', headers,
+        body: JSON.stringify({ userName: reviewName.trim(), rating: reviewRating, text: reviewText.trim() })
+      });
+      const data = await r.json();
+      if (r.ok) {
+        setReviewMessage('Review submitted!');
+        setReviewName('');
+        setReviewText('');
+        setReviewRating(5);
+        const updated = await fetch(`${API_BASE}/api/products/${product.id}/reviews`).then(r => r.json());
+        setProductReviews(Array.isArray(updated) ? updated : []);
+      } else {
+        setReviewMessage(data.error || 'Failed to submit');
+      }
+    } catch { setReviewMessage('Failed to submit'); }
+    setReviewSubmitting(false);
+  };
+
+  const avgRating = productReviews.length > 0 ? productReviews.reduce((s: number, r: any) => s + r.rating, 0) / productReviews.length : 0;
 
   return (
     <main className="max-w-[1440px] mx-auto px-6 lg:px-12 py-10" style={sans}>
@@ -1275,7 +1594,7 @@ function ProductPage({
             </button>
           </div>
 
-          <div className="mb-4"><StarRating rating={product.rating} count={product.reviews} size="md" /></div>
+          <div className="mb-4"><StarRating rating={avgRating || product.rating} count={productReviews.length || product.reviews} size="md" /></div>
 
           <div className="flex items-baseline gap-3 mb-6">
             <span className="text-2xl font-bold">${product.price.toLocaleString()}</span>
@@ -1383,6 +1702,103 @@ function ProductPage({
                 )}
               </div>
             ))}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Reviews Section ── */}
+      <div className="border-t border-[#E8E8E8] pt-16 mb-20">
+        <h2 className="text-2xl font-normal mb-8" style={serif}>Customer Reviews</h2>
+
+        {/* Review summary */}
+        {productReviews.length > 0 && (
+          <div className="flex items-center gap-6 mb-10 pb-10 border-b border-[#E8E8E8]">
+            <div className="text-center">
+              <div className="text-4xl font-normal" style={serif}>{avgRating.toFixed(1)}</div>
+              <StarRating rating={avgRating} size="md" />
+              <p className="text-xs text-muted-foreground mt-1">{productReviews.length} review{productReviews.length !== 1 ? 's' : ''}</p>
+            </div>
+            <div className="flex-1">
+              {[5,4,3,2,1].map(star => {
+                const count = productReviews.filter((r: any) => r.rating === star).length;
+                const pct = productReviews.length ? (count / productReviews.length) * 100 : 0;
+                return (
+                  <div key={star} className="flex items-center gap-3 mb-1.5">
+                    <span className="text-xs w-3 text-muted-foreground">{star}</span>
+                    <div className="flex-1 h-2 bg-[#E8E8E8] overflow-hidden">
+                      <div className="h-full bg-[#111]" style={{ width: `${pct}%` }} />
+                    </div>
+                    <span className="text-xs text-muted-foreground w-6 text-right">{count}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Reviews list */}
+        <div className="space-y-6 mb-12">
+          {productReviews.length === 0 && (
+            <p className="text-sm text-muted-foreground">No reviews yet. Be the first to review this product!</p>
+          )}
+          {productReviews.map((r: any) => (
+            <div key={r.id} className="border-b border-[#E8E8E8] pb-6">
+              <div className="flex items-center gap-3 mb-2">
+                <div className="w-9 h-9 bg-[#111] text-white flex items-center justify-center text-xs font-bold rounded-full">
+                  {r.userName.split(' ').map((w: string) => w[0]).join('').slice(0,2).toUpperCase()}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <p className="font-semibold text-sm">{r.userName}</p>
+                    {r.verified ? (
+                      <span className="flex items-center gap-0.5 text-[8px] font-bold text-green-700 bg-green-50 px-1.5 py-0.5">
+                        <Check style={{ width: 9, height: 9 }} /> Verified
+                      </span>
+                    ) : null}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">{new Date(r.createdAt).toLocaleDateString()}</p>
+                </div>
+              </div>
+              <StarRating rating={r.rating} size="sm" />
+              <p className="text-sm text-muted-foreground leading-relaxed mt-2">{r.text}</p>
+            </div>
+          ))}
+        </div>
+
+        {/* Add review form */}
+        <div className="bg-[#FAFAFA] p-8 border border-[#E8E8E8]">
+          <h3 className="text-lg font-normal mb-6" style={serif}>Write a Review</h3>
+          {reviewMessage && (
+            <p className={`text-sm mb-4 ${reviewMessage.includes('submitted') ? 'text-green-700' : 'text-red-600'}`}>{reviewMessage}</p>
+          )}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-4">
+              <div>
+                <label className="text-[10px] font-bold tracking-[0.2em] uppercase block mb-2">Your Name</label>
+                <input value={reviewName} onChange={e => setReviewName(e.target.value)} placeholder="Jane D." className="w-full border border-[#E0E0E0] px-4 py-3 text-sm focus:border-[#111] outline-none transition-colors" />
+              </div>
+              <div>
+                <label className="text-[10px] font-bold tracking-[0.2em] uppercase block mb-2">Rating</label>
+                <div className="flex gap-1 mt-2">
+                  {[1,2,3,4,5].map(s => (
+                    <button key={s} onClick={() => setReviewRating(s)} className="p-0.5">
+                      <Star style={{ width: 20, height: 20 }} className={s <= reviewRating ? 'fill-[#111] text-[#111]' : 'text-[#DDD]'} />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <div>
+              <label className="text-[10px] font-bold tracking-[0.2em] uppercase block mb-2">Your Review</label>
+              <textarea value={reviewText} onChange={e => setReviewText(e.target.value)} rows={4} placeholder="Tell others what you think about this product..." className="w-full border border-[#E0E0E0] px-4 py-3 text-sm focus:border-[#111] outline-none transition-colors resize-none" />
+            </div>
+            <button
+              onClick={submitReview}
+              disabled={reviewSubmitting || !reviewName.trim() || !reviewText.trim()}
+              className="bg-[#111] text-white px-8 py-3 text-[10px] font-bold tracking-[0.25em] uppercase hover:bg-[#2a2a2a] transition-colors disabled:opacity-40"
+            >
+              {reviewSubmitting ? 'Submitting...' : 'Submit Review'}
+            </button>
           </div>
         </div>
       </div>
@@ -1897,7 +2313,7 @@ function AdminPage({ refreshProducts, deals, onDealSaved, authHeaders }: { refre
       };
 
       const method = selectedId ? 'PUT' : 'POST';
-      const url = selectedId ? `/api/products/${selectedId}` : '/api/products';
+      const url = selectedId ? `${API_BASE}/api/products/${selectedId}` : `${API_BASE}/api/products`;
       const response = await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json', ...(authHeaders ?? {}) },
@@ -1920,7 +2336,7 @@ function AdminPage({ refreshProducts, deals, onDealSaved, authHeaders }: { refre
 
   const deleteProduct = async (productId: number) => {
     try {
-      const response = await fetch(`/api/products/${productId}`, { method: 'DELETE', headers: { ...(authHeaders ?? {}) } });
+      const response = await fetch(`${API_BASE}/api/products/${productId}`, { method: 'DELETE', headers: { ...(authHeaders ?? {}) } });
       if (!response.ok) {
         const json = await response.json();
         throw new Error(json?.error || 'Unable to delete product');
@@ -1937,7 +2353,7 @@ function AdminPage({ refreshProducts, deals, onDealSaved, authHeaders }: { refre
     setMessage(null);
 
     try {
-      const response = await fetch('/api/deals', {
+      const response = await fetch(`${API_BASE}/api/deals`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', ...(authHeaders ?? {}) },
         body: JSON.stringify({
@@ -2909,7 +3325,7 @@ function ShippingMethodsPage({ cart, onSelectShipping }: { cart: CartItem[]; onS
           return;
         }
 
-        const response = await fetch('/api/shipping/rates', {
+        const response = await fetch(`${API_BASE}/api/shipping/rates`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -3098,6 +3514,10 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [checkoutLoading, setCheckoutLoading] = useState(false);
   const [checkoutMessage, setCheckoutMessage] = useState<string | null>(null);
+  const [selectedShippingMethod, setSelectedShippingMethod] = useState<string>('standard');
+  const [selectedRateObject, setSelectedRateObject] = useState<any>(null);
+  const [homeReviews, setHomeReviews] = useState(REVIEWS);
+  const [shippingAddress, setShippingAddress] = useState({ name: 'John Doe', line1: '742 Evergreen Terrace', city: 'Springfield', state: 'IL', postalCode: '62704', country: 'US' });
   const [user, setUser] = useState<User | null>(null);
   const [orders, setOrders] = useState<Order[]>([]);
   const [deals, setDeals] = useState<Deal[]>([]);
@@ -3148,14 +3568,14 @@ export default function App() {
       try {
         const headers = token ? { Authorization: `Bearer ${token}` } : undefined;
         const [productsResponse, categoriesResponse, reviewsResponse, userResponse, ordersResponse, dealsResponse, wishlistResponse, cartResponse] = await Promise.all([
-          fetch('/api/products'),
-          fetch('/api/categories'),
-          fetch('/api/reviews'),
-          fetch('/api/user', { headers }),
-          fetch('/api/orders', { headers }),
-          fetch('/api/deals'),
-          headers ? fetch('/api/wishlist', { headers }) : Promise.resolve({ ok: false }),
-          headers ? fetch('/api/cart', { headers }) : Promise.resolve({ ok: false }),
+          fetch(`${API_BASE}/api/products`),
+          fetch(`${API_BASE}/api/categories`),
+          fetch(`${API_BASE}/api/reviews`),
+          fetch(`${API_BASE}/api/user`, { headers }),
+          fetch(`${API_BASE}/api/orders`, { headers }),
+          fetch(`${API_BASE}/api/deals`),
+          headers ? fetch(`${API_BASE}/api/wishlist`, { headers }) : Promise.resolve({ ok: false }),
+          headers ? fetch(`${API_BASE}/api/cart`, { headers }) : Promise.resolve({ ok: false }),
         ]);
 
         if (!productsResponse.ok || !categoriesResponse.ok || !reviewsResponse.ok) {
@@ -3176,6 +3596,7 @@ export default function App() {
         PRODUCTS = products;
         CATEGORIES = categories;
         REVIEWS = reviews;
+        setHomeReviews(reviews);
         if (userResponse.status === 401 && token) {
           localStorage.removeItem('mui-commerce-auth-token');
           setToken(null);
@@ -3236,7 +3657,7 @@ export default function App() {
       );
 
       // Save to database
-      const response = await fetch('/api/wishlist', {
+      const response = await fetch(`${API_BASE}/api/wishlist`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -3275,7 +3696,7 @@ export default function App() {
   const authHeaders = token ? { Authorization: `Bearer ${token}` } : undefined;
 
   const loginUser = async (email: string, password: string) => {
-    const response = await fetch('/api/auth/login', {
+    const response = await fetch(`${API_BASE}/api/auth/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password }),
@@ -3294,7 +3715,7 @@ export default function App() {
   };
 
   const registerUser = async (name: string, email: string, password: string) => {
-    const response = await fetch('/api/auth/register', {
+    const response = await fetch(`${API_BASE}/api/auth/register`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name, email, password }),
@@ -3330,7 +3751,7 @@ export default function App() {
 
   const refreshProducts = async () => {
     try {
-      const response = await fetch('/api/products');
+      const response = await fetch(`${API_BASE}/api/products`);
       if (!response.ok) throw new Error('Unable to refresh products');
       const products = await response.json();
       PRODUCTS = products;
@@ -3346,7 +3767,7 @@ export default function App() {
 
   const updateUserPreferences = async (notifyDeals: boolean) => {
     try {
-      const response = await fetch('/api/user/preferences', {
+      const response = await fetch(`${API_BASE}/api/user/preferences`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...(authHeaders ?? {}) },
         body: JSON.stringify({ notifyDeals }),
@@ -3379,10 +3800,29 @@ export default function App() {
     }));
 
     try {
-      const response = await fetch('/api/checkout', {
+      const response = await fetch(`${API_BASE}/api/checkout`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ items }),
+        headers: { 'Content-Type': 'application/json', ...(token ? { 'Authorization': `Bearer ${token}` } : {}) },
+        body: JSON.stringify({
+          items,
+          shippingMethodId: selectedShippingMethod,
+          shippingAddress: {
+            name: shippingAddress.name,
+            street: shippingAddress.line1,
+            city: shippingAddress.city,
+            state: shippingAddress.state,
+            postalCode: shippingAddress.postalCode,
+            country: shippingAddress.country,
+          },
+          shippingRate: selectedRateObject ? {
+            amount: selectedRateObject.amount,
+            provider: selectedRateObject.provider || selectedRateObject.carrier,
+            service: selectedRateObject.service,
+            estimatedDelivery: selectedRateObject.estimatedDelivery,
+            estimatedDays: selectedRateObject.estimatedDays,
+            shippoRateId: selectedRateObject.shippoRateId || selectedRateObject.id,
+          } : null,
+        }),
       });
 
       const responseText = await response.text();
@@ -3427,7 +3867,7 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-background text-foreground" style={sans}>
-      <Navbar page={page} setPage={setPage} cart={cart} setCartOpen={setCartOpen} wishlist={wishlist} user={user} />
+      {page !== "admin" && <Navbar page={page} setPage={setPage} cart={cart} setCartOpen={setCartOpen} wishlist={wishlist} user={user} />}
       <CartDrawer
         open={cartOpen}
         onClose={() => setCartOpen(false)}
@@ -3438,6 +3878,12 @@ export default function App() {
         onCheckout={handleCheckout}
         checkoutLoading={checkoutLoading}
         checkoutMessage={checkoutMessage}
+        selectedShippingMethod={selectedShippingMethod}
+        setSelectedShippingMethod={setSelectedShippingMethod}
+        selectedRateObject={selectedRateObject}
+        setSelectedRateObject={setSelectedRateObject}
+        shippingAddress={shippingAddress}
+        setShippingAddress={setShippingAddress}
       />
 
       {(apiError || !backendReady) && (
@@ -3453,7 +3899,7 @@ export default function App() {
       <AnimatePresence mode="wait">
         {page === "home" && (
           <motion.div key="home" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
-            <HomePage setPage={setPage} {...shared} />
+            <HomePage setPage={setPage} {...shared} reviews={homeReviews} />
           </motion.div>
         )}
         {page === "shop" && (
@@ -3506,7 +3952,15 @@ export default function App() {
         {page === "admin" && (
           <motion.div key="admin" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.25 }}>
             {user?.role === 'admin' ? (
-              <AdminPage refreshProducts={refreshProducts} deals={deals} onDealSaved={() => setRefreshKey((value) => value + 1)} authHeaders={authHeaders} />
+              <AdminDashboard
+                onLogout={() => {
+                  localStorage.removeItem('mui-commerce-auth-token');
+                  setToken(null);
+                  setUser(null);
+                  setPage('login');
+                }}
+                onNavigation={(p) => setPage(p as any)}
+              />
             ) : (
               <AuthPage
                 mode="login"
@@ -3583,7 +4037,7 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {(page === "home" || page === "shop" || page === "wishlist" || page === "about" || page === "contact" || page === "shipping-info" || page === "returns" || page === "size-guide" || page === "sustainability") && <Footer setPage={setPage} />}
+      {(page === "home" || page === "shop" || page === "wishlist" || page === "about" || page === "contact" || page === "shipping-info" || page === "returns" || page === "size-guide" || page === "sustainability" || page === "product") && <Footer setPage={setPage} />}
     </div>
   );
 }

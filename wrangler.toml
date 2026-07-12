@@ -1,53 +1,56 @@
 # Cloudflare Workers Configuration
-# This file configures deployment to Cloudflare Workers
-
 name = "mu-commerce-api"
 main = "server.js"
 compatibility_date = "2026-07-12"
-node_compat = true
+compatibility_flags = ["nodejs_compat"]
+
+# D1 Database
+[[d1_databases]]
+binding = "DB"
+database_name = "mu-commerce-db"
+database_id = "d17631ed-bff9-49e4-9533-5736e77fb46e"
+
+# KV Namespace for Sessions
+[[kv_namespaces]]
+binding = "SESSION_KV"
+id = "22fd0d7123574f788a6638bd708c0539"
+preview_id = "22fd0d7123574f788a6638bd708c0539"
 
 # Development environment
 [env.development]
 name = "mu-commerce-api-dev"
-routes = []
-vars = { 
-  ENVIRONMENT = "development",
-  LOG_LEVEL = "debug"
-}
+
+[env.development.vars]
+ENVIRONMENT = "development"
+LOG_LEVEL = "debug"
+ARAMEX_USER_NAME = "testingapi@aramex.com"
+ARAMEX_PASSWORD = "Rmt#1234"
+ARAMEX_VERSION = "v1.0"
+ARAMEX_ACCOUNT_NUMBER = "20016"
+ARAMEX_ACCOUNT_PIN = "331421"
+ARAMEX_ACCOUNT_ENTITY = "AMM"
+ARAMEX_ACCOUNT_COUNTRY_CODE = "JO"
 
 # Production environment
 [env.production]
 name = "mu-commerce-api"
-routes = [
-  # Uncomment and update if you have a custom domain
-  # { pattern = "api.mu-commerce.com/*", zone_name = "mu-commerce.com" }
-  # Or use workers.dev subdomain:
-  # { pattern = "mu-commerce-api.workers.dev/*", zone_id = "YOUR_ZONE_ID" }
-]
-vars = {
-  ENVIRONMENT = "production",
-  LOG_LEVEL = "info",
-  DATABASE_URL = "libsql://mucommeanrce-muaddhalsway.aws-ap-south-1.turso.io",
-  TURSO_AUTH_TOKEN = "eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9.eyJhIjoicnciLCJpYXQiOjE3ODM4NTA5MTQsImlkIjoiMDE5ZjUxZDUtNDAwMS03ODQzLTk1NjgtMjg0MDlhMTc3OGZhIiwia2lkIjoiUmpJc3RyYjBYejJqdW1pSXFNMk8xY0dDVHpUYnliMjAwT1VMR25ZalJnMCIsInJpZCI6IjE3ZDY3Njk1LWM1MTQtNGQ2ZC1hMjE0LTliNmVhYTdjMTliMCJ9.w9GgsJr2xQZ68SofSaBEO40YNMw8E8BQh44iJYLyG4fGGlvJPTuOutxmGhkcA4YT7k6CFdG5QF7wyO9htWd7Bg",
-  SHIPPO_API_KEY = "shippo_test_placeholder",
-  STRIPE_SECRET_KEY = "sk_test_placeholder",
-  ADMIN_EMAIL = "admin@mu-commerce.com",
-  ADMIN_PASSWORD = "admin123",
-  JWT_SECRET = "mu-commerce-jwt-secret-key-32-chars-minimum-required-prod-2026",
-  CORS_ORIGIN = "https://mu-commerce.vercel.app"
-}
 
-# KV Namespaces (optional, for caching)
-[[env.production.kv_namespaces]]
-binding = "CACHE"
-id = "your_kv_namespace_id"
-preview_id = "your_preview_kv_namespace_id"
-
-# Build configuration
-[build]
-command = "npm run build"
-cwd = "."
-main = "server.js"
+[env.production.vars]
+ENVIRONMENT = "production"
+LOG_LEVEL = "info"
+SHIPPO_API_KEY = "shippo_test_placeholder"
+STRIPE_SECRET_KEY = "sk_test_placeholder"
+ADMIN_EMAIL = "admin@mu-commerce.com"
+ADMIN_PASSWORD = "admin123"
+JWT_SECRET = "mu-commerce-jwt-secret-key-32-chars-minimum-required-prod-2026"
+CORS_ORIGIN = "https://mu-commerce.vercel.app"
+ARAMEX_USER_NAME = "testingapi@aramex.com"
+ARAMEX_PASSWORD = "Rmt#1234"
+ARAMEX_VERSION = "v1.0"
+ARAMEX_ACCOUNT_NUMBER = "20016"
+ARAMEX_ACCOUNT_PIN = "331421"
+ARAMEX_ACCOUNT_ENTITY = "AMM"
+ARAMEX_ACCOUNT_COUNTRY_CODE = "JO"
 
 # Observability
 [observability]
