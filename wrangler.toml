@@ -1,0 +1,46 @@
+# Cloudflare Workers Configuration
+# This file configures deployment to Cloudflare Workers
+
+name = "mu-commerce-api"
+main = "server.js"
+compatibility_date = "2026-07-12"
+node_compat = true
+
+# Development environment
+[env.development]
+name = "mu-commerce-api-dev"
+routes = []
+vars = { 
+  ENVIRONMENT = "development",
+  LOG_LEVEL = "debug"
+}
+
+# Production environment
+[env.production]
+name = "mu-commerce-api"
+routes = [
+  # Uncomment and update if you have a custom domain
+  # { pattern = "api.mu-commerce.com/*", zone_name = "mu-commerce.com" }
+  # Or use workers.dev subdomain:
+  # { pattern = "mu-commerce-api.workers.dev/*", zone_id = "YOUR_ZONE_ID" }
+]
+vars = {
+  ENVIRONMENT = "production",
+  LOG_LEVEL = "info"
+}
+
+# KV Namespaces (optional, for caching)
+[[env.production.kv_namespaces]]
+binding = "CACHE"
+id = "your_kv_namespace_id"
+preview_id = "your_preview_kv_namespace_id"
+
+# Build configuration
+[build]
+command = "npm run build"
+cwd = "."
+main = "server.js"
+
+# Observability
+[observability]
+enabled = true
